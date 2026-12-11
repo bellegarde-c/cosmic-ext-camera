@@ -49,43 +49,23 @@ impl AppModel {
     // =========================================================================
 
     pub(crate) fn handle_open_gallery(&self) -> Task<cosmic::Action<Message>> {
-        let running_in_flatpak = std::env::var_os("FLATPAK_ID").is_some();
+        use std::process::{Command, Stdio};
 
-        // OpenDirectory accepts the latest media file itself, then opens its
-        // containing directory and asks the file manager to select it. Unlike a
-        // direct FileManager1 call, the portal reliably crosses the sandbox.
-        if let Some(path) = portal_gallery_item(running_in_flatpak, self.last_media_path.as_deref())
+        // Open the last captured file if there is one, otherwise the photo directory.
+        let target = match self.last_media_path.as_deref() {
+            Some(path) => std::path::PathBuf::from(path),
+            None => crate::app::get_photo_directory(&self.config.save_folder_name),
+        };
+
+        match Command::new("xdg-open")
+            .arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
         {
-            let path = std::path::PathBuf::from(path);
-            let task_path = path.clone();
-            info!(path = %path.display(), "Opening gallery item through XDG portal");
-            return Task::perform(
-                async move {
-                    let result = open_gallery_item_via_portal(&task_path).await;
-                    (task_path, result)
-                },
-                |(path, result)| {
-                    cosmic::Action::App(Message::GalleryPortalOpenCompleted(path, result))
-                },
-            );
-        }
-
-        // Native builds retain file pre-selection through FileManager1.
-        if let Some(ref path) = self.last_media_path {
-            info!(path = %path, "Opening gallery with file pre-selected");
-            if Self::show_in_file_manager(path).is_ok() {
-                return Task::none();
-            }
-            info!("show_in_file_manager failed, falling back to directory open");
-        }
-
-        let photo_dir = crate::app::get_photo_directory(&self.config.save_folder_name);
-        info!(path = %photo_dir.display(), "Opening gallery directory");
-
-        if let Err(e) = open::that(&photo_dir) {
-            error!(error = %e, path = %photo_dir.display(), "Failed to open gallery directory");
-        } else {
-            info!("Gallery opened successfully");
+            Ok(_) => info!("Gallery launched"),
+            Err(e) => error!(error = %e, "Failed to launch the gallery"),
         }
         Task::none()
     }
